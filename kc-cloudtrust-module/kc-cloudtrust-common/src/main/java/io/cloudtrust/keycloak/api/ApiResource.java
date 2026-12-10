@@ -5,13 +5,17 @@ import jakarta.ws.rs.NotAuthorizedException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.core.HttpHeaders;
 import org.jboss.logging.Logger;
+import org.keycloak.Config;
+import org.keycloak.common.util.Encode;
 import org.keycloak.http.HttpRequest;
 import org.keycloak.jose.jws.JWSInput;
 import org.keycloak.jose.jws.JWSInputException;
 import org.keycloak.models.ClientModel;
+import org.keycloak.models.Constants;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
+import org.keycloak.protocol.oidc.mappers.AdminApiAudienceMapper;
 import org.keycloak.representations.AccessToken;
 import org.keycloak.services.cors.Cors;
 import org.keycloak.services.managers.AppAuthManager;
@@ -21,9 +25,12 @@ import org.keycloak.services.managers.RealmManager;
 import org.keycloak.services.resources.admin.AdminAuth;
 import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 import org.keycloak.services.resources.admin.fgap.AdminPermissions;
+import org.keycloak.util.TokenUtil;
 
 public class ApiResource {
     private static final Logger LOG = Logger.getLogger(ApiResource.class);
+    // Same key as AdminRoot (private there): Keycloak reads the AdminAuth of the request from the session
+    private static final String ADMIN_AUTH_KEY = "AdminRoot.adminAuth";
 
     protected KeycloakSession session;
 
@@ -39,10 +46,12 @@ public class ApiResource {
     }
 
     /**
-     * Method copied/pasted from AdminRoot
+     * Copy of AdminRoot#authenticateRealmAdminRequest (aligned with Keycloak 26.8.2, including the audience and scope check of
+     * the Admin REST API, which can be disabled with the same option: --spi-admin--audience-check-enabled=false).
+     * Our changes: the headers are given by the caller, and the client of the token is looked up in the realm (not found: 404)
      *
-     * @param headers
-     * @return
+     * @param headers headers of the request
+     * @return the authenticated administrator
      */
     protected AdminAuth authenticateRealmAdminRequest(HttpHeaders headers) {
         String tokenString = AppAuthManager.extractAuthorizationHeaderToken(headers);
@@ -56,7 +65,7 @@ public class ApiResource {
         } catch (JWSInputException e) {
             throw new NotAuthorizedException("Bearer token format error");
         }
-        String realmName = token.getIssuer().substring(token.getIssuer().lastIndexOf('/') + 1);
+        String realmName = Encode.decodePath(token.getIssuer().substring(token.getIssuer().lastIndexOf('/') + 1));
         RealmManager realmManager = new RealmManager(session);
         RealmModel realm = realmManager.getRealmByName(realmName);
         if (realm == null) {
@@ -64,22 +73,40 @@ public class ApiResource {
         }
 
         session.getContext().setRealm(realm);
-        BearerTokenAuthenticator bearerAuthenticator = new AppAuthManager.BearerTokenAuthenticator(session);
-        AuthenticationManager.AuthResult authResult = bearerAuthenticator
+        BearerTokenAuthenticator bearerAuthenticator = new AppAuthManager.BearerTokenAuthenticator(session)
+                .setRealm(realm)
                 .setConnection(session.getContext().getConnection())
-                .setHeaders(headers)
-                .authenticate();
+                .setHeaders(headers);
+
+        if (isAudienceCheckEnabled()) {
+            bearerAuthenticator.setAudience(AdminApiAudienceMapper.getAdminApiAudience(session, realm));
+        }
+
+        AuthenticationManager.AuthResult authResult = bearerAuthenticator.authenticate();
         if (authResult == null) {
             LOG.debug("Token not valid");
             throw new NotAuthorizedException("Bearer");
         }
+
+        if (isAudienceCheckEnabled() && !TokenUtil.hasScope(authResult.token().getScope(), Constants.KEYCLOAK_ADMIN_API_SCOPE)) {
+            LOG.debug("Token is missing the required admin API scope");
+            throw new NotAuthorizedException("Bearer");
+        }
+
+        session.getContext().setBearerToken(authResult.token());
 
         ClientModel client = realm.getClientByClientId(token.getIssuedFor());
         if (client == null) {
             throw new NotFoundException("Could not find client for authorization");
         }
 
-        return new AdminAuth(realm, authResult.token(), authResult.user(), client);
+        AdminAuth result = new AdminAuth(realm, authResult.token(), authResult.user(), client);
+        session.setAttribute(ADMIN_AUTH_KEY, result);
+        return result;
+    }
+
+    private static boolean isAudienceCheckEnabled() {
+        return Config.scope("admin").getBoolean("audienceCheckEnabled", true);
     }
 
     protected AdminAuth auth() {

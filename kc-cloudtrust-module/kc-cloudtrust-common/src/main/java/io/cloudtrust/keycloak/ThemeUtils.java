@@ -82,7 +82,8 @@ public class ThemeUtils {
     }
 
     /**
-     * Load message stored in the theme
+     * Load message stored in the theme.
+     * Realm localization overrides are NOT applied (see {@link #handleThemeResources(Theme, Locale)}).
      */
     public static String loadMessageFromTheme(KeycloakSession session, UserModel user, String messageId) {
         Theme theme;
@@ -99,11 +100,15 @@ public class ThemeUtils {
     }
 
     /**
-     * Load message bundle (inspired from FreeMarkerLoginFormsProvider).
+     * Load message bundle (inspired from FreeMarkerLoginFormsProvider#handleThemeResources, unchanged in Keycloak 26.8.2).
+     * Differs from Keycloak on purpose: plain <code>theme.getMessages(locale)</code> (messages of the theme files only), Keycloak uses
+     * <code>theme.getEnhancedMessages(realm, locale)</code> which also applies the realm localization overrides, and fills the
+     * FreeMarker template attributes.
      */
     public static Properties handleThemeResources(Theme theme, Locale locale) {
         Properties messagesBundle;
         try {
+            // Not getEnhancedMessages(realm, locale): see above
             messagesBundle = theme.getMessages(locale);
         } catch (IOException e) {
             LOG.warn("Failed to load messages", e);

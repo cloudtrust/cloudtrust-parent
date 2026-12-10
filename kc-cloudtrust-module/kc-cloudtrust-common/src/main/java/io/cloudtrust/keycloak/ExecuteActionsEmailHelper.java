@@ -25,6 +25,15 @@ public class ExecuteActionsEmailHelper {
     public static final String VERIFY_EMAIL_ACTION = "ct-verify-email";
     public static final String ATTRB_EMAIL_TO_VALIDATE = "emailToValidate";
 
+    /**
+     * Adapted from UserResource#executeActionsEmail (unchanged in Keycloak 26.8.2). Differences from Keycloak, on purpose:
+     * our own action token (CtExecuteActionsActionToken), the "email already used" notification, and the e-mail template
+     * attributes given by the caller.
+     * Not done here: Keycloak sets the e-mail template attribute IGNORE_ACCEPT_LANGUAGE_HEADER=true for e-mails sent by an
+     * administrator, so that the language comes from the user (locale attribute, then realm default) and not from the Accept-Language
+     * header of the administrator. Here the Accept-Language header is still used, as the e-mail is usually sent in the flow of the
+     * user himself; a caller sending it on behalf of an administrator can add that attribute in <code>attributes</code>.
+     */
     public static void sendExecuteActionsEmail(KeycloakSession session, RealmModel realm, UserModel user, List<String> actions, Integer lifespan, String redirectUri, String clientId, Map<String, String> attributes) throws EmailException {
         if (lifespan == null) {
             lifespan = realm.getActionTokenGeneratedByAdminLifespan();
