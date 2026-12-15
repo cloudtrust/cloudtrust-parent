@@ -8,7 +8,8 @@ import java.util.LinkedList;
 import java.util.List;
 
 /**
- * Inspired by Keycloak ExecuteActionsActionToken
+ * Inspired by Keycloak ExecuteActionsActionToken (unchanged in Keycloak 26.8.2). Differences from Keycloak, on purpose: our own
+ * token type and claim names, and the email to validate as an extra claim.
  */
 public class CtExecuteActionsActionToken extends DefaultActionToken {
     private static final long serialVersionUID = -5722756126818795459L;
